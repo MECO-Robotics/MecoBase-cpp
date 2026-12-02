@@ -23,3 +23,5 @@ the accepted configuration revision even when later revisions were rejected. A f
 `applied` without an intervening `pending` tick. The dashboard must wait for
 `applied` and issue a fresh setpoint after configuration. Disabled-only and
 unowned-mechanism checks still apply. Software simulation applies gains locally.
+
+Use `SetLatchedPosition` or `SetLatchedVelocity` for an adjustable one-shot preset. The mechanism samples its supplier on the control thread until another request replaces it, a new command takes ownership, or the mechanism stops or faults. Captured values must outlive the supplier. `LoggedTunableNumber` supplies finite NetworkTables values and records reads for replay.
