@@ -383,7 +383,7 @@ class Mechanism : public frc2::SubsystemBase
     ControlMode control_ = ControlMode::Stopped;
     std::function<double()> latchedTarget_;
     frc2::Command *latchedOwner_ = nullptr;
-    bool updatingLatchedTarget_ = false;
+    void SetLatchedTarget(ControlMode mode, std::function<double()> supplier);
 };
 class Flywheel final : public Mechanism
 {

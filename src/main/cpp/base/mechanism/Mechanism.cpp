@@ -9,7 +9,6 @@
 #include <frc/DriverStation.h>
 #include <frc/smartdashboard/SmartDashboard.h>
 #include <frc2/command/Commands.h>
-#include <frc2/command/CommandScheduler.h>
 
 namespace base
 {
@@ -146,7 +145,7 @@ bool Mechanism::AcceptIntent()
 }
 void Mechanism::SetVelocity(double velocity)
 {
-    if (!updatingLatchedTarget_) {latchedTarget_={};latchedOwner_=nullptr;}
+    latchedTarget_ = {};
     Finite(velocity);
     if (!AcceptIntent())
         return;
@@ -163,20 +162,33 @@ void Mechanism::SetVelocity(double velocity)
 }
 void Mechanism::SetLatchedVelocity(std::function<double()> velocity)
 {
-    if (!velocity) {Stop();throw std::invalid_argument("Live velocity requires a supplier");}
-    try {SetVelocity(velocity());} catch (...) {Stop();throw;}
-    if (control_==ControlMode::Velocity && ConfigurationState()==MotorConfigurationState::Ready) {
-        latchedOwner_=frc2::CommandScheduler::GetInstance().Requiring(this);
-        latchedTarget_=std::move(velocity);
-    }
+    SetLatchedTarget(ControlMode::Velocity, std::move(velocity));
 }
 void Mechanism::SetLatchedPosition(std::function<double()> position)
 {
-    if (!position) {Stop();throw std::invalid_argument("Live position requires a supplier");}
-    try {SetPosition(position());} catch (...) {Stop();throw;}
-    if (control_==ControlMode::Position && ConfigurationState()==MotorConfigurationState::Ready) {
-        latchedOwner_=frc2::CommandScheduler::GetInstance().Requiring(this);
-        latchedTarget_=std::move(position);
+    SetLatchedTarget(ControlMode::Position, std::move(position));
+}
+void Mechanism::SetLatchedTarget(ControlMode mode, std::function<double()> supplier)
+{
+    try
+    {
+        if (!supplier)
+            throw std::invalid_argument("Latched target requires a supplier");
+        const double target = supplier();
+        if (mode == ControlMode::Position)
+            SetPosition(target);
+        else
+            SetVelocity(target);
+    }
+    catch (...)
+    {
+        Stop();
+        throw;
+    }
+    if (control_ == mode && !configurationIntent_ && inputs_.configuration == MotorConfigurationState::Ready)
+    {
+        latchedOwner_ = GetCurrentCommand();
+        latchedTarget_ = std::move(supplier);
     }
 }
 void Mechanism::SetPosition(double position)
@@ -192,7 +204,7 @@ void Mechanism::SetPositionUnprofiled(double position)
 }
 void Mechanism::SetPositionDynamic(double position, double maxVelocity, double maxAcceleration)
 {
-    if (!updatingLatchedTarget_) {latchedTarget_={};latchedOwner_=nullptr;}
+    latchedTarget_ = {};
     if (!AcceptIntent())
         return;
     const bool enterSoftwareProfile = native_ && (motionMagic_ || unprofiled_);
@@ -217,7 +229,7 @@ void Mechanism::SetPositionDynamic(double position, double maxVelocity, double m
 }
 void Mechanism::SetVoltage(double volts)
 {
-    if (!updatingLatchedTarget_) {latchedTarget_={};latchedOwner_=nullptr;}
+    latchedTarget_ = {};
     Finite(volts);
     if (!AcceptIntent())
         return;
@@ -227,7 +239,7 @@ void Mechanism::SetVoltage(double volts)
 }
 void Mechanism::Stop()
 {
-    latchedTarget_={};latchedOwner_=nullptr;
+    latchedTarget_ = {};
     control_ = ControlMode::Stopped;
     io_->ResetControl();
     ApplyVoltage(0);
@@ -379,17 +391,23 @@ void Mechanism::Control(units::second_t timestep, bool enabled)
     }
     if (latchedTarget_)
     {
-        const auto owner=frc2::CommandScheduler::GetInstance().Requiring(this);
-        if (owner && owner!=latchedOwner_) {latchedTarget_={};latchedOwner_=nullptr;}
-        else {
-            try {
-                const double target=latchedTarget_();
-                updatingLatchedTarget_=true;
-                if (control_==ControlMode::Position) SetPosition(target);
-                else if (control_==ControlMode::Velocity) SetVelocity(target);
-                updatingLatchedTarget_=false;
-            } catch (...) {
-                updatingLatchedTarget_=false;
+        const auto owner = GetCurrentCommand();
+        if (owner && owner != latchedOwner_)
+            latchedTarget_ = {};
+        else
+        {
+            try
+            {
+                const double requested = latchedTarget_();
+                Finite(requested);
+                // Update the goal without restarting a native motion profile on each sample.
+                if (control_ == ControlMode::Position)
+                    target_ = std::clamp(requested + zeroOffset_, gains_.minimum, gains_.maximum);
+                else
+                    target_ = joint_ ? std::clamp(requested, -gains_.maxVelocity, gains_.maxVelocity) : requested;
+            }
+            catch (...)
+            {
                 Stop();
                 return;
             }
